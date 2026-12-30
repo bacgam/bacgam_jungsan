@@ -1,5 +1,53 @@
+import { additions, prompts } from "./cases.js";
 const nts = "https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=";
 export const sources = {
+  extra: [
+    "소득세법 제51조 · 추가공제",
+    "https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1032880439",
+  ],
+  annuity: [
+    "소득세법 제47조의2 · 연금소득공제",
+    "https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1032880567",
+  ],
+  housing: ["국세청 주택저당차입금 이자", nts + "239020&mi=40630"],
+  reduction: [
+    "조세특례제한법 시행령 제27조",
+    "https://www.law.go.kr/LSW/lsSideInfoP.do?docCls=jo&joBrNo=00&joNo=0027&lsiSeq=287181&urlMode=lsScJoRltInfoR",
+  ],
+  correction: [
+    "국세청 경정청구 기간 안내",
+    "https://taxlaw.nts.go.kr/qt/USEQTA002P.do?ntstDcmId=200000000000006380",
+  ],
+  sme: ["국세청 중소기업 취업자 감면", nts + "239023"],
+  giving: ["국세청 기부금 세액공제", nts + "239040&mi=2304"],
+  living: [
+    "소득세법 제53조 · 생계 및 판정 시점",
+    "https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1001060915",
+  ],
+  medRule: [
+    "소득세법 시행령 제118조의5 · 의료비",
+    "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lspttninfSeq=126685",
+  ],
+  eduRule: [
+    "소득세법 시행령 제118조의6 · 교육비",
+    "https://www.law.go.kr/LSW/lsLawLinkInfo.do?chrClsCd=010202&lsJoLnkSeq=1000317140",
+  ],
+  schoolLaw: [
+    "소득세법 제59조의4 · 특별세액공제",
+    "https://www.law.go.kr/법령/소득세법/(20260701,21221,20251223)/제59조의4",
+  ],
+  cardRule: [
+    "조세특례제한법 시행령 제121조의2",
+    "https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031681029",
+  ],
+  multi: [
+    "국세청 복수 소득 합산 신고",
+    "https://www.nts.go.kr/nts/na/ntt/selectNttInfo.do?mi=2223&nttSn=1351098",
+  ],
+  consent: [
+    "국세청 일괄제공 동의 안내",
+    "https://ems.nts.go.kr/nts/na/ntt/selectNttInfo.do?mi=2201&nttSn=1356610",
+  ],
   main: ["국세청 2026년 귀속 종합 안내", nts + "238938&mi=2304"],
   special: ["국세청 특별세액공제", nts + "7874&mi=6595"],
   rent: ["국세청 월세액 세액공제", nts + "239025&mi=6596"],
@@ -50,7 +98,8 @@ export const labels = {
   paid: "기납부 소득세",
   localPaid: "기납부 지방소득세",
   people: "기본공제 가족 수 (본인 제외)",
-  additional: "추가 인적공제액",
+  additional: "가족 추가 인적공제액",
+  selfAdditional: "본인 경로우대·장애인 추가공제액",
   publicPension: "국민연금 등 본인 부담액",
   social: "건강·요양·고용보험료",
   otherSpecial: "그 외 특별소득공제액",
@@ -175,13 +224,17 @@ export const topics = {
     "주택담보대출 이자",
     "장기주택저당차입금 이자상환증명서|주민등록등본|건물 등기사항증명서 및 주택가액 확인 자료",
   ],
+  sme: [
+    "중소기업 취업자 감면",
+    "중소기업 취업자 소득세 감면신청서|해당 시 병적증명서·장애인 증빙 등|이전 감면 이력이 있으면 종전 근무지 자료",
+  ],
   donate: [
     "기부금",
     "간소화 기부금 내역 또는 기부금 영수증|기부금 명세서|필요 시 기부단체 적격 증빙",
   ],
 };
 // 분류, 제목, 안내문, 증빙 주제, 출처, 검색어
-export const faq = [
+const original = [
   [
     "인적공제",
     "따로 사는 부모님도 기본공제를 받을 수 있나요?",
@@ -453,4 +506,44 @@ export const faq = [
   topic,
   source,
   keywords,
+  ask: prompts[id][0],
+  note: prompts[id][1],
+}));
+// Preserve the original guidance as supplementary criteria for longer answers.
+const concise = {
+  0: "따로 살아도 부모님의 생활비를 실제로 부담하고 나이·소득 요건을 충족하면 가능합니다. 형제자매 중 한 명만 신청해 주세요.",
+  1: "무주택·급여·주택·전입 요건을 확인한 뒤 주민등록등본, 임대차계약서 사본, 월세 이체 내역을 제출해 주세요.",
+  3: "총급여의 25%를 초과한 적격 지출부터 일반 신용카드 15%, 체크카드·현금영수증 30%의 소득공제율을 적용합니다.",
+  4: "취학 전 아동은 적격 학원비가 가능합니다. 2026년에는 연말 기준 9세 미만 또는 2학년 이하 초등학생의 적격 예능학원·체육시설 수강료도 포함됩니다.",
+  8: "기본공제는 1명당 연 150만 원입니다. 만 70세 이상은 100만 원, 세법상 장애인은 200만 원을 추가로 공제합니다.",
+  9: "2017년생은 2026년 일반 자녀세액공제에서 제외됩니다. 부양가족 기본공제는 나이와 소득 등 요건을 별도로 확인하세요.",
+  11: "서로 다른 시·군·구에 거주하는 무주택 부부가 특례 요건을 충족하면 각각 가능합니다. 두 사람의 월세는 세대주부터 합산 1,000만 원까지 인정합니다.",
+  15: "무주택 등 요건에 맞는 전세대출은 원리금 상환액의 40%를 소득공제합니다. 주택마련저축 공제와 합산해 연 400만 원 한도입니다.",
+  20: "2026년부터는 대학생 자녀의 소득만으로 교육비 공제가 배제되지 않습니다. 부모가 실제 부담한 적격 등록금은 1인당 연 900만 원까지 15%를 적용합니다.",
+  35: "만 20세 이하 또는 만 60세 이상이면 나이 요건을 충족합니다. 세법상 장애인은 나이 제한이 없고 소득과 동거 요건은 따로 확인합니다.",
+};
+const categoryByTopic = {
+  job: "입퇴사",
+  donate: "기부금",
+  basic: "신고·서류",
+  pension: "연금·보험",
+  insurance: "연금·보험",
+  marriage: "인적공제",
+};
+const sourceById = {
+  0: "living",
+  4: "eduRule",
+  5: "multi",
+  17: "medRule",
+  21: "eduRule",
+  23: "cardRule",
+  32: "giving",
+};
+export const faq = [...original, ...additions].map((item, id) => ({
+  ...item,
+  id,
+  a: concise[id] || item.a,
+  criteria: concise[id] ? item.a : "",
+  cat: categoryByTopic[item.topic] || item.cat,
+  source: sourceById[id] || item.source,
 }));

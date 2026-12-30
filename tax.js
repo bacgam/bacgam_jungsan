@@ -1,4 +1,5 @@
 // 2026년 귀속. 모든 금액은 원, 비율 계산은 원 미만 버림.
+import { giving, housingInterest, reduction } from "./benefits.js";
 const { min, max, floor } = Math;
 const percent = (amount, rate) => floor((amount * rate) / 100);
 const positive = (n) => max(n, 0);
@@ -67,6 +68,8 @@ export function cards({
   return {
     threshold: floor(threshold),
     limit,
+    raw: floor(raw / 100),
+    extra,
     amount: salary ? min(floor(raw / 100), limit + extra) : 0,
   };
 }
@@ -80,16 +83,19 @@ export function medical({
   let remaining = percent(salary, 3);
   const threshold = remaining;
   let amount = 0;
-  for (const [n, rate, limit] of [
-    [normal, 15, 7e6],
-    [uncapped, 15, Infinity],
-    [baby, 20, Infinity],
-    [fertility, 30, Infinity],
+  const steps = [];
+  for (const [n, rate, limit, label] of [
+    [normal, 15, 7e6, "일반"],
+    [uncapped, 15, Infinity, "한도 없음"],
+    [baby, 20, Infinity, "미숙아 등"],
+    [fertility, 30, Infinity, "난임"],
   ]) {
-    amount += percent(min(positive(n - remaining), limit), rate);
+    const base = min(positive(n - remaining), limit);
+    if (n) steps.push([label, won(base) + " × " + rate + "%"]);
+    amount += percent(base, rate);
     remaining = positive(remaining - n);
   }
-  return { amount: salary ? amount : 0, threshold };
+  return { amount: salary ? amount : 0, threshold, steps };
 }
 export const kidsCredit = (k) =>
   k >= 2 ? 550000 + (k - 2) * 400000 : k ? 250000 : 0;
@@ -133,6 +139,7 @@ export function calculate(v) {
     rent: {
       amount: percent(rentBase, rentRate),
       rentBase,
+      rentRate,
       otherBase,
       detail: !s
         ? "총급여와 월세액을 입력하세요"
@@ -155,21 +162,28 @@ export function calculate(v) {
         won(card.limit),
     },
     pension: {
+      base: penBase,
+      rate: penRate,
       amount: percent(penBase, penRate),
       detail: "대상 납입액 " + won(penBase) + " × " + penRate + "%",
     },
     kid: {
+      general: kidsCredit(kids),
+      birth: birthCredit,
       amount: kidsCredit(kids) + birthCredit,
       detail:
         "일반 " + won(kidsCredit(kids)) + " · 출산·입양 " + won(birthCredit),
     },
     insurance: {
+      general: percent(min(insurance, 1e6), 12),
+      special: percent(min(disabledPolicy, 1e6), 15),
       amount:
         percent(min(insurance, 1e6), 12) +
         percent(min(disabledPolicy, 1e6), 15),
       detail: "일반 12% · 장애인 전용 15% (각 100만 원 한도)",
     },
     school: {
+      base: educationBase(v),
       amount: percent(educationBase(v), 15),
       detail: "각 항목 한도 적용 후 15%",
     },
@@ -199,27 +213,39 @@ export function settle(v) {
     income = salary - earned;
   const personal = (1 + people) * 1500000 + additional;
   const common = personal + publicPension + otherIncome + c.card.amount;
-  const specific = social + otherSpecial;
+  const interest = v.mortgage
+    ? housingInterest(v.mortgage, c.house.amount).amount
+    : 0;
+  const donated = giving(v.giving || {}, income);
+  const regularDonation = v.giving ? donated.regular : v.donationCredit || 0;
+  const specific = social + otherSpecial + interest;
   const specialCredit =
     c.insurance.amount +
     c.school.amount +
     c.medical.amount +
     c.rent.amount +
-    (v.donationCredit || 0);
+    regularDonation;
   function scenario(standard) {
     const deductions =
       common + (standard ? c.house.saved : specific + c.house.amount);
     const base = positive(income - deductions);
     const { tax, rate } = incomeTax(base);
-    const wage = wageCredit(salary, tax);
+    const { wage, relief } = reduction(
+      tax,
+      wageCredit(salary, tax),
+      salary,
+      v.sme,
+    );
     const credits =
       wage +
       c.kid.amount +
       c.pension.amount +
       (married ? 500000 : 0) +
       otherTax +
+      donated.homeCredit +
+      donated.politicalCredit +
       (standard ? 130000 : specialCredit);
-    const due = positive(tax - credits);
+    const due = positive(tax - relief - credits);
     const local = floor(due / 10);
     const delta =
       Math.trunc((due - paid) / 10) * 10 +
@@ -233,6 +259,13 @@ export function settle(v) {
       tax,
       rate,
       wage,
+      relief,
+      interest: standard ? 0 : interest,
+      donation:
+        donated.homeCredit +
+        donated.politicalCredit +
+        (standard ? 0 : regularDonation),
+      appliedCredits: tax - relief - due,
       credits,
       due,
       local,

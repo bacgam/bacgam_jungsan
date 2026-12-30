@@ -1,3 +1,5 @@
+import { searchQuestions, interpret, reviewWarnings } from "../consultation.js";
+import { sources } from "../guide.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -113,4 +115,108 @@ test("동의어와 문장, 초성으로 해당 상담 찾기", () => {
   }
   assert.equal(faq.filter((i) => matching(i, "없는검색어123")).length, 0);
   assert.ok(topics.birth[2] && !topics.birth[2].includes("2016"));
+});
+test("상담 168건의 직원 답변·인턴 메모·출처와 북마크 ID", () => {
+  eq(faq.length, 168);
+  eq(new Set(faq.map((i) => i.q)).size, faq.length);
+  eq(new Set(faq.map((i) => i.cat)).size, 10);
+  for (const [index, i] of faq.entries()) {
+    eq(i.id, index);
+    assert.ok(i.a.length > 0 && i.a.length <= 120, i.q);
+    assert.ok(i.ask.endsWith("?") && i.note.length > 9, i.q);
+    assert.ok(sources[i.source][1].startsWith("https://"));
+  }
+  assert.equal(faq[0].topic, "family");
+  assert.equal(faq[22].topic, "card");
+});
+test("구어체·초성·약어 검색 결과의 첫 번째 답변", () => {
+  for (const [q, pattern] of [
+    ["아빠 국민연금", /국민연금/],
+    ["작년에 회사 옮겼는데", /전 직장/],
+    ["ㅂㅇㄱㅈ", /부양가족/],
+    ["주담대", /주택담보/],
+    ["실비", /실손/],
+    ["중소기업 청년 감면", /청년/],
+    ["경단녀", /경력/],
+    ["해외 병원비", /외국 병원/],
+    ["부모님 따로 살아도 되나요", /따로 사는/],
+    ["전세 대출", /전세자금/],
+  ])
+    assert.match(searchQuestions(faq, q)[0].q, pattern);
+});
+test("상담 문장 첫 결과", () => {
+  for (const [s, id] of [
+    ["국민연금 받는 아빠", 37],
+    ["신용카드 얼마부터", 117],
+    ["실비 받은거 빼야하나요", 2],
+    ["어머니랑 주소가 달라요", 0],
+    ["아버지 장애인", 49],
+    ["연말정산 놓쳤어요", 153],
+  ])
+    eq(searchQuestions(faq, s)[0]?.id, id, s);
+});
+
+test("오타·금액·복합 질문을 검색하고 주제를 분리", () => {
+  eq(
+    interpret("연봉 5,500만원 월새 70만원").money.join(","),
+    "55000000,700000",
+  );
+  assert.match(
+    searchQuestions(faq, "연봉 5,500만원 월새 70만원")[0].q,
+    /월세 공제율/,
+  );
+  assert.match(searchQuestions(faq, "아빠 급여 450만원")[0].q, /소득 기준/);
+  const r = searchQuestions(faq, "월세 그리고 신용카드");
+  for (const k of ["rent", "card"]) assert.ok(r.some((x) => x.topic === k));
+});
+test("중복 위험은 경고하며 정상 입력은 유지", () => {
+  const v = {
+    ...base,
+    rent: 8e6,
+    debit: 20e6,
+    otherTax: 5000,
+    desk: { linked: { giving: true }, giving: { other: 1e6 } },
+  };
+  eq(reviewWarnings(v).length, 2);
+  eq(evaluate(v).waiting, "");
+  eq(reviewWarnings(base).length, 0);
+});
+
+test("복합 한글 금액 및 월세 고시원 검색", () => {
+  eq(
+    interpret("연봉 5천5백만원 월세 70만원").money.join(","),
+    "55000000,700000",
+  );
+  eq(interpret("1억 2천만원").money[0], 120000000);
+  eq(interpret("1천200만원").money[0], 12000000);
+  assert.match(searchQuestions(faq, "월세 고시원")[0].q, /고시원/);
+  assert.ok(pending("kid", { kids: 1, laterBorn: null }));
+});
+test("수동 기부금·근로소득 세액공제와 적용 상한", () => {
+  const d = evaluate({ ...base, donationCredit: 700000 }).refund;
+  eq(d.donation, 700000);
+  eq(d.credits, d.wage + d.donation);
+  const r = evaluate({ ...base, salary: 1e7 }).refund;
+  eq(r.appliedCredits, 180000);
+  eq(r.credits, 229000);
+});
+test("적격 자녀 신고 누락만 경고", () => {
+  const member = {
+    rel: "child",
+    kind: "none",
+    year: 2026,
+    duplicate: "no",
+    support: "yes",
+  };
+  const desk = {
+    linked: { family: true },
+    members: [
+      { ...member, event: "firstBorn" },
+      { ...member, event: "secondBorn" },
+    ],
+  };
+  const v = { desk, firstBorn: true };
+  eq(reviewWarnings(v).length, 1);
+  desk.members[1].duplicate = "yes";
+  eq(reviewWarnings(v).length, 0);
 });

@@ -27,6 +27,7 @@ import {
   Megaphone,
   Menu,
   HelpCircle,
+  UsersRound,
 } from "lucide-react";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
@@ -37,16 +38,20 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
 import { faq, topics, calculators, labels, deduction, sources } from "./guide";
-import { won, fmt } from "./tax";
+import { won } from "./tax";
 import {
   evaluate,
-  matching,
+  searchQuestions,
   calculatorFor,
   eligibility,
   failed,
   topicKeys,
   pending,
 } from "./consultation";
+import Desk, { Money } from "./Desk";
+import { tools, relatedTool, emptyDesk, childCounts } from "./tools";
+import { Calculation, Ledger } from "./Review.jsx";
+import { interpret, reviewWarnings } from "./consultation.js";
 import { Artwork } from "./Artwork";
 import "./styles/globals.css";
 import "./app.css";
@@ -61,6 +66,7 @@ const pages = [
   ["제출 서류", Files],
   ["북마크", Bookmark],
   ["참고 자료", BookOpen],
+  ["실무 계산기", UsersRound],
 ];
 const cats = [
   "전체",
@@ -69,10 +75,49 @@ const cats = [
   "의료비",
   "신용카드",
   "교육비",
-  "기타",
+  "입퇴사",
+  "세액감면",
+  "기부금",
+  "연금·보험",
+  "신고·서류",
 ];
 const calcKeys = Object.keys(calculators);
 const names = ["kids", "people", "cardKids", "laterBorn"];
+function followups(i) {
+  if (i.id === 0)
+    return [
+      "다른 형제자매도 같은 부모님을 신청하셨나요?",
+      "생활비를 보낸 기록이나 가족관계를 확인할 서류가 있나요?",
+    ];
+  const extra = {
+    family: "다른 가족도 같은 분을 기본공제로 신청하셨나요?",
+    rent: "연말 기준 세대의 주택 보유 여부와 총급여를 확인하셨나요?",
+    medical: "보험금이나 공단 환급금 등으로 돌려받은 금액이 있나요?",
+    school: "장학금이나 지원금을 제외하고 직접 부담한 금액은 얼마인가요?",
+    card: "간소화 자료에서 해당 금액이 어떻게 구분돼 있나요?",
+    job: "올해 근무한 회사별 입사일과 퇴사일을 확인하셨나요?",
+    sme: "회사 담당자에게 감면 대상 업종인지 확인하셨나요?",
+    donate: "기부금 영수증에 기재된 유형과 명의를 확인하셨나요?",
+    loan: "주택 임차계약서와 대출 상환증명서가 있나요?",
+    insurance: "보험료를 낸 분과 피보험자는 각각 누구인가요?",
+    pension: "금융기관별 납입증명서를 준비하셨나요?",
+  };
+  const line = extra[i.topic];
+  const similar = {
+    family: /다른|형제|중복/,
+    rent: /주택|급여/,
+    medical: /보전|보험|환급/,
+    school: /장학금|지원/,
+    card: /간소화|분류/,
+    job: /입사|퇴사|근무/,
+    sme: /주된|회사.*대상/,
+    donate: /유형|명의/,
+    loan: /증명서/,
+    insurance: /피보험자/,
+    pension: /증명서/,
+  };
+  return line && !similar[i.topic]?.test(i.ask) ? [line] : [];
+}
 function Link({ id, children }) {
   return (
     <a href={sources[id][1]} target="_blank" rel="noreferrer">
@@ -112,6 +157,7 @@ function App() {
   const [page, setPage] = useState(0),
     [menu, setMenu] = useState(false),
     [small, setSmall] = useState(false);
+  const [cursor, setCursor] = useState(-1);
   const [query, setQuery] = useState(""),
     [cat, setCat] = useState("전체"),
     [modal, setModal] = useState(null);
@@ -124,6 +170,7 @@ function App() {
   });
   const [toast, setToast] = useState(""),
     clock = useRef();
+  const [tool, setTool] = useState("family");
   const [values, setValues] = useState({}),
     [tab, setTab] = useState("rent"),
     [topic, setTopic] = useState("family");
@@ -136,16 +183,19 @@ function App() {
   }
   function go(next, key, search = "", filter = "전체") {
     setModal(null);
+    setCursor(-1);
     setPage(next);
     setMenu(false);
     setQuery(search);
     setCat(filter);
+    if (next === 8 && key) setTool(key);
     if (key && next === 2) setTab(key);
     if (key && (next === 4 || next === 5)) setTopic(key);
     window.scrollTo(0, 0);
   }
   function reset() {
     setValues({});
+    setTool("family");
     setAnswers({});
     setDocs({});
     setTab("rent");
@@ -202,31 +252,63 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   const home = page === 0;
-  const results = faq.filter(
-    (i) =>
-      (page !== 6 || saved.includes(i.id)) &&
-      (cat === "전체" || cat === i.cat) &&
-      matching(i, query),
+  const results = searchQuestions(
+    faq.filter(
+      (i) =>
+        (page !== 6 || saved.includes(i.id)) &&
+        (cat === "전체" || cat === i.cat),
+    ),
+    query,
   );
-
+  const searchInfo = interpret(query);
+  const suggestions = searchInfo.topics.filter((t) => t !== query.trim());
+  const visible = home ? results.slice(0, 6) : results;
+  function selectCategory(c) {
+    setCursor(-1);
+    setCat(c);
+  }
+  function searchKeys(e) {
+    if (e.nativeEvent.isComposing || !visible.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next =
+        e.key === "ArrowDown"
+          ? (cursor + 1) % visible.length
+          : cursor <= 0
+            ? visible.length - 1
+            : cursor - 1;
+      setCursor(next);
+      document
+        .getElementById("question-" + visible[next].id)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+    if (e.key === "Enter" && visible[cursor]) {
+      e.preventDefault();
+      e.stopPropagation();
+      setModal(visible[cursor]);
+    }
+  }
   function searchField() {
     return (
-      <div className="search">
+      <div className="search" onKeyDownCapture={searchKeys}>
         <SearchField
           aria-label="상담 질문 검색"
           shape="rounded"
           fieldClassName="searchfield"
           clearLabel="검색어 지우기"
           placeholder={
-            home ? "키워드나 질문을 검색하세요" : "질문, 키워드, 답변 검색"
+            home
+              ? "질문이나 초성으로 검색하세요"
+              : "예) 아빠 국민연금, 전세 대출, ㅂㅇㄱㅈ"
           }
           value={query}
           onChange={(s) => {
             setQuery(s);
-            setCat("전체");
+            setCursor(-1);
           }}
           onSubmit={() => {
-            if (results.length === 1) setModal(results[0]);
+            if (visible[cursor]) setModal(visible[cursor]);
+            else if (results.length === 1) setModal(results[0]);
             else if (home) go(1, null, query, cat);
           }}
         />
@@ -255,7 +337,13 @@ function App() {
             {home ? (
               <>
                 <MessagesSquare />
-                {query ? "검색 결과" : "자주 묻는 질문"}
+                {query ? (
+                  <>
+                    검색 결과 <em>{results.length}</em>
+                  </>
+                ) : (
+                  "자주 묻는 질문"
+                )}
               </>
             ) : (
               <>
@@ -271,15 +359,64 @@ function App() {
           )}
         </div>
         <div className="filters">
-          {cats.map((c) => (
-            <button key={c} aria-pressed={cat === c} onClick={() => setCat(c)}>
+          {(home ? cats.slice(0, 6) : cats).map((c) => (
+            <button
+              key={c}
+              aria-pressed={cat === c}
+              onClick={() => selectCategory(c)}
+            >
               {c}
             </button>
           ))}
         </div>
+        {query &&
+          (searchInfo.money.length > 0 ||
+            searchInfo.cleanQuery !== query.trim() ||
+            suggestions.length > 0) && (
+            <div className="searchExtras">
+              {searchInfo.cleanQuery !== query.trim() && (
+                <span>검색어 보정 · {searchInfo.cleanQuery}</span>
+              )}
+              {searchInfo.money.length > 0 && (
+                <span>
+                  인식 금액 {searchInfo.money.map(won).join(" · ")} (검색
+                  참고용)
+                </span>
+              )}
+              {suggestions.length > 0 && (
+                <div className="filters">
+                  <small>
+                    {results.length ? "주제별 검색" : "관련 질문 찾기"}
+                  </small>
+                  {suggestions.map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => {
+                        setCat("전체");
+                        setCursor(-1);
+                        setQuery(t);
+                      }}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        {query && results.length > 0 && (
+          <div className="resultHint" role="status">
+            {results.length}건 중 {visible.length}건 표시 · 관련도순{" "}
+            <span>↑ ↓ 선택 · Enter 열기</span>
+          </div>
+        )}
         <div className="rows">
-          {results.slice(0, home ? 6 : undefined).map((i) => (
-            <div key={i.q} className="question">
+          {visible.map((i, idx) => (
+            <div
+              key={i.id}
+              id={"question-" + i.id}
+              className={"question " + (idx === cursor ? "selected" : "")}
+            >
               <button onClick={() => setModal(i)}>
                 <Tag cat={i.cat} />
                 <span>{i.q}</span>
@@ -293,6 +430,14 @@ function App() {
               {page === 6 && !saved.length
                 ? "질문 옆 북마크를 누르면 여기에 저장됩니다."
                 : "일치하는 질문이 없습니다."}
+              {cat !== "전체" && (
+                <Button
+                  variant="secondary"
+                  onClick={() => selectCategory("전체")}
+                >
+                  전체 분야에서 검색
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => go(1)}>
                 전체 질문 보기
               </Button>
@@ -330,9 +475,44 @@ function App() {
       calc = calculatorFor(k);
     return (
       <>
-        <Tag cat={i.cat} />
+        <div className="dialogTopic">
+          <Tag cat={i.cat} />
+          <span>2026년 귀속</span>
+          {bookmark(i)}
+        </div>
         <h2>{i.q}</h2>
-        <p>{i.a}</p>
+        <section className="employee">
+          <div className="answerHead">
+            <h3>
+              <MessagesSquare />
+              임직원 안내
+            </h3>
+            {copyBtn(i.a)}
+          </div>
+          <p>{i.a}</p>
+        </section>
+        <section className="staff">
+          <h3>
+            <BookOpen />
+            인턴 참고 <small>복사 제외</small>
+          </h3>
+          <h4>추가 확인 질문</h4>
+          <ul>
+            {[i.ask, ...followups(i)].map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <h4>판단할 때 주의할 점</h4>
+          <p>{i.note}</p>
+          {i.criteria && (
+            <details className="criteria">
+              <summary>
+                세부 기준 보기 <ChevronDown size={15} />
+              </summary>
+              <p>{i.criteria}</p>
+            </details>
+          )}
+        </section>
         <div className="detaildocs">
           <h3>
             <FileCheck2 />
@@ -345,6 +525,11 @@ function App() {
           {i.source !== "main" && <Link id="main" />}
         </div>
         <div className="actions">
+          {relatedTool[k] && (
+            <Button variant="secondary" onClick={() => go(8, relatedTool[k])}>
+              {tools[relatedTool[k]]}
+            </Button>
+          )}
           {topics[k][2] && (
             <Button variant="secondary" onClick={() => go(4, k)}>
               요건 확인
@@ -360,12 +545,40 @@ function App() {
               예상 환급액
             </Button>
           )}
-          {copyBtn(i.a)}
         </div>
       </>
     );
   }
+  const desk = values.desk || emptyDesk();
+  const linked = Object.keys(desk.linked).filter((k) => desk.linked[k]);
+  const autoKids = desk.linked.family && desk.syncKids;
+  const calcInputs = autoKids ? { ...values, ...childCounts(desk) } : values;
   function input(key) {
+    const controlled = {
+      ...(autoKids
+        ? { kids: "family", cardKids: "family", laterBorn: "family" }
+        : {}),
+      people: "family",
+      additional: "extra",
+      selfAdditional: "extra",
+      donationCredit: "giving",
+    }[key];
+    if (desk.linked[controlled])
+      return (
+        <button
+          key={key}
+          className="deskLinked"
+          onClick={() => go(8, controlled)}
+        >
+          {labels[key]}
+          {autoKids &&
+          ["kids", "cardKids", "laterBorn"].includes(key) &&
+          !blocker
+            ? " " + amounts[key] + "명"
+            : ""}{" "}
+          · {tools[controlled]} 연동 중 ↗
+        </button>
+      );
     const label =
       labels[key] ||
       labels[key.replace(/\d+$/, "")].replace(
@@ -375,52 +588,31 @@ function App() {
     const count = names.includes(key),
       val = values[key];
     return (
-      <label key={key} className="money">
-        {label}
-        <span>
-          <input
-            type="text"
-            inputMode="numeric"
-            aria-label={label}
-            autoComplete="off"
-            placeholder={
-              ["paid", "localPaid", "spouse"].includes(key) ? "필수 입력" : "0"
-            }
-            value={val === undefined ? "" : fmt(val)}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => {
-              const raw = e.target.value.replace(/[,\s원]/g, "");
-              if (!/^\d*$/.test(raw) || raw.length > (count ? 2 : 12)) {
-                notify(
-                  count
-                    ? "인원은 두 자리까지 입력하세요."
-                    : "원 단위 숫자를 12자리까지 입력하세요.",
-                );
-                return;
-              }
-              const pos = e.target.value
-                .slice(0, e.target.selectionStart)
-                .replace(/\D/g, "").length;
-              const next = Number(raw),
-                el = e.target;
-              setValues({ ...values, [key]: raw ? next : undefined });
-              const str = fmt(next);
-              const at = pos
-                ? (Array.from(str.matchAll(/\d/g))[pos - 1]?.index ??
-                    str.length - 1) + 1
-                : 0;
-              requestAnimationFrame(() => {
-                if (document.activeElement === el) el.setSelectionRange(at, at);
-              });
-            }}
-          />
-          {count ? "명" : "원"}
-        </span>
-      </label>
+      <Money
+        key={key}
+        label={label}
+        value={val}
+        unit={count ? "명" : "원"}
+        max={count ? 2 : 12}
+        placeholder={
+          ["paid", "localPaid", "spouse"].includes(key)
+            ? "필수 입력"
+            : undefined
+        }
+        onChange={(n) => setValues({ ...values, [key]: n })}
+      />
     );
   }
-  const { sums, refund, entries, waiting, signature, checkDuplicate } =
-    evaluate(values, answers);
+  const {
+    sums,
+    refund,
+    blocker,
+    entries,
+    waiting,
+    signature,
+    checkDuplicate,
+    amounts,
+  } = evaluate(values, answers);
   function notices(key, standard = false) {
     const items = entries.filter((e) => !key || topicKeys(key).includes(e.k));
     if (!items.length) return null;
@@ -491,7 +683,8 @@ function App() {
       </div>
     );
   }
-  const moveCulture = values.salary > 70e6 && !!values.culture;
+  const moveCulture =
+    values.salary > 70e6 && (!!values.culture || values.culture === null);
   const quick = calcKeys.slice(0, 3).includes(tab) ? tab : "rent";
   const quickLabels = { rent: "월세", medical: "의료비", card: "신용카드" };
   function result(key, mini = false) {
@@ -499,7 +692,9 @@ function App() {
       name = calculators[key][0],
       type = deduction(key);
     const title = "예상 " + type + "액";
-    const missing = pending(key, values);
+    const missing =
+      pending(key, calcInputs) ||
+      (desk.linked.family && ["kid", "card"].includes(key) && blocker);
     if (missing)
       return (
         <div className="sum">
@@ -665,7 +860,8 @@ function App() {
             {["firstBorn", "secondBorn"].map((id, i) => (
               <Checkbox
                 key={id}
-                isSelected={!!values[id]}
+                isDisabled={!!autoKids}
+                isSelected={!!(autoKids ? amounts[id] : values[id])}
                 onChange={(yes) => setValues({ ...values, [id]: yes })}
               >
                 올해{" "}
@@ -679,6 +875,14 @@ function App() {
           {name} · {note}
         </p>
       </>
+    );
+  }
+  function openDesk(k) {
+    return (
+      <Button key={k} variant="secondary" size="small" onClick={() => go(8, k)}>
+        {tools[k]}
+        {desk.linked[k] ? " · 연동 중" : ""}
+      </Button>
     );
   }
   function calculator() {
@@ -701,6 +905,8 @@ function App() {
           </h2>
           {calculators[tab][1].includes("salary") && input("salary")}
           {fields(tab)}
+          {tab === "house" && openDesk("mortgage")}
+          {tab === "kid" && openDesk("compare")}
           <div className="actions">
             {topicKeys(tab).map((k) => (
               <div
@@ -726,6 +932,12 @@ function App() {
             계산 결과
           </h2>
           {result(tab)}
+          {!pending(tab, calcInputs) &&
+            !(
+              desk.linked.family &&
+              ["kid", "card"].includes(tab) &&
+              blocker
+            ) && <Calculation id={tab} {...{ sums, amounts, entries, Link }} />}
           <p className="note">
             근로소득만 있는 거주자 기준입니다. 미충족 항목은 계산에서 제외하고
             미확인 요건은 충족한다고 가정합니다. 입력 내용은 예상 환급액에
@@ -773,8 +985,15 @@ function App() {
           </section>
           <section>
             <h2>인적공제와 사회보험</h2>
+            <div className="deskLinks">{["family", "extra"].map(openDesk)}</div>
             <div className="inputs gridfields">
-              {["people", "additional", "publicPension", "social"].map(input)}
+              {[
+                "people",
+                "selfAdditional",
+                "additional",
+                "publicPension",
+                "social",
+              ].map(input)}
             </div>
             <p className="note">
               본인 150만 원은 자동 적용됩니다. 기본공제 가족 수에 자녀도
@@ -787,12 +1006,25 @@ function App() {
               혼인세액공제 대상 (50만 원)
             </Checkbox>
           </section>
+          <section>
+            <h2>실무 계산기 연결</h2>
+            <div className="deskLinks">
+              {["sme", "mortgage", "giving", "work", "compare"].map(openDesk)}
+            </div>
+            <p className="note">
+              연동 중인 금액은 기타 공제에 다시 입력하지 마세요. 실무 계산기에서
+              연결을 해제하면 수동 입력값으로 돌아옵니다.
+            </p>
+          </section>
           {calcKeys.map((k) => (
             <details key={k}>
               <summary>
                 {calculators[k][0]} {deduction(k)}
                 <span>
-                  {pending(k, values) ? "—" : won(sums[k].amount)}{" "}
+                  {pending(k, calcInputs) ||
+                  (["kid", "card"].includes(k) && blocker)
+                    ? "—"
+                    : won(sums[k].amount)}{" "}
                   <ChevronDown size={16} />
                 </span>
               </summary>
@@ -847,7 +1079,40 @@ function App() {
                 (r.standard ? "표준세액공제 13만 원 적용" : "개별 공제 적용")}
             </p>
           </div>
+          {(blocker || reviewWarnings(values, answers).length > 0) && (
+            <div role="status" className="checkPanel">
+              <strong>공제 충돌 검사</strong>
+              {blocker && <p>계산 보류 · {blocker}</p>}
+              {reviewWarnings(values, answers).map((w) => (
+                <p key={w}>확인 · {w}</p>
+              ))}
+            </div>
+          )}
           {notices(null, ready && r.standard)}
+          {linked.length > 0 && (
+            <div className="audit">
+              {linked.map((k) => (
+                <button key={k} onClick={() => go(8, k)}>
+                  {tools[k]}
+                  <b>
+                    {!ready
+                      ? "연동 중"
+                      : k === "family"
+                        ? (amounts.people || 0) + "명"
+                        : won(
+                            {
+                              extra: amounts.additional || 0,
+                              sme: r.relief,
+                              mortgage: r.interest,
+                              giving: r.donation,
+                            }[k],
+                          )}{" "}
+                    <ChevronRight size={14} />
+                  </b>
+                </button>
+              ))}
+            </div>
+          )}
           {ready ? (
             <>
               <dl>
@@ -857,8 +1122,9 @@ function App() {
                   ["소득공제 합계", r.deductions],
                   ["과세표준", r.base],
                   ["산출세액 (" + r.rate + "% 구간)", r.tax],
+                  ...(desk.linked.sme ? [["중소기업 감면", r.relief]] : []),
                   ["근로소득 세액공제", r.wage],
-                  ["적용 세액공제 합계", Math.min(r.tax, r.credits)],
+                  ["적용 세액공제 합계", r.appliedCredits],
                   ["결정 소득세", r.due],
                   ["결정 지방소득세", r.local],
                   ["기납부 합계", (values.paid || 0) + (values.localPaid || 0)],
@@ -869,6 +1135,7 @@ function App() {
                   </div>
                 ))}
               </dl>
+              <Ledger {...{ r, amounts, sums }} linked={desk.linked} />
               {copyBtn(
                 "2026년 귀속 " +
                   title +
@@ -924,6 +1191,7 @@ function App() {
               ))}
           </div>
           <h2>{name}</h2>
+          {relatedTool[topic] && openDesk(relatedTool[topic])}
           {checking ? (
             <>
               {steps.map((s, i) => (
@@ -1003,12 +1271,18 @@ function App() {
             <HelpCircle />
             관련 질문
           </h2>
-          {related.map((i) => (
-            <button className="related" key={i.id} onClick={() => setModal(i)}>
-              {i.q}
-              <ChevronRight />
-            </button>
-          ))}
+          <div className="relatedList">
+            {related.map((i) => (
+              <button
+                className="related"
+                key={i.id}
+                onClick={() => setModal(i)}
+              >
+                {i.q}
+                <ChevronRight />
+              </button>
+            ))}
+          </div>
           <div className="refs">
             <Link id="main" />
           </div>
@@ -1076,28 +1350,31 @@ function App() {
           <b>정산메이트</b>
         </button>
         <nav>
-          {pages.map(([name, Icon], i) => (
-            <div key={name}>
-              {i === 0 && <small>업무 메뉴</small>}
-              {i === 6 && (
-                <>
-                  <hr />
-                  <small>보관함</small>
-                </>
-              )}
-              <button
-                aria-current={page === i ? "page" : undefined}
-                title={name}
-                onClick={() =>
-                  go(i, i === 4 && !topics[topic][2] ? "family" : null)
-                }
-              >
-                <Icon />
-                <span>{name}</span>
-                {i === 6 && saved.length > 0 && <em>{saved.length}</em>}
-              </button>
-            </div>
-          ))}
+          {[0, 1, 2, 8, 3, 4, 5, 6, 7].map((i) => {
+            const [name, Icon] = pages[i];
+            return (
+              <div key={name}>
+                {i === 0 && <small>업무 메뉴</small>}
+                {i === 6 && (
+                  <>
+                    <hr />
+                    <small>보관함</small>
+                  </>
+                )}
+                <button
+                  aria-current={page === i ? "page" : undefined}
+                  title={name}
+                  onClick={() =>
+                    go(i, i === 4 && !topics[topic][2] ? "family" : null)
+                  }
+                >
+                  <Icon />
+                  <span>{name}</span>
+                  {i === 6 && saved.length > 0 && <em>{saved.length}</em>}
+                </button>
+              </div>
+            );
+          })}
         </nav>
         <div className="bottom">
           <small>바로가기</small>
@@ -1163,6 +1440,7 @@ function App() {
                       <button
                         key={k}
                         onClick={() => {
+                          setCursor(-1);
                           setQuery(k);
                           setCat("전체");
                         }}
@@ -1209,6 +1487,24 @@ function App() {
               {page === 3 && total()}
               {[4, 5].includes(page) && review()}
               {page === 7 && references()}
+              {page === 8 && (
+                <Desk
+                  {...{
+                    desk,
+                    values,
+                    amounts,
+                    blocker,
+                    tool,
+                    setTool,
+                    go,
+                    answers,
+                    copy,
+                    input,
+                    Link,
+                  }}
+                  update={(next) => setValues({ ...values, desk: next })}
+                />
+              )}
             </>
           )}
           <footer>
