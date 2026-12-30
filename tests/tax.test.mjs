@@ -48,7 +48,7 @@ test("근로소득 세액공제 한도", () => {
 });
 test("월세 세액공제 급여 경계와 부부 합산", () => {
   const rent = (salary, spouse) =>
-    calculate({ salary, rent: 12e6, spouse }).rent.amount;
+    calculate({ salary, rent: 12e6, rentRole: "partner", spouse }).rent.amount;
   eq(rent(55e6), 1700000);
   eq(rent(55e6 + 1), 1500000);
   eq(rent(80e6, 4e6), 900000);

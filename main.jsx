@@ -37,7 +37,16 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
 import { faq, topics, calculators, labels, deduction, sources } from "./guide";
-import { calculate, settle, won, fmt } from "./tax";
+import { won, fmt } from "./tax";
+import {
+  evaluate,
+  matching,
+  calculatorFor,
+  eligibility,
+  failed,
+  topicKeys,
+  pending,
+} from "./consultation";
 import { Artwork } from "./Artwork";
 import "./styles/globals.css";
 import "./app.css";
@@ -64,19 +73,6 @@ const cats = [
 ];
 const calcKeys = Object.keys(calculators);
 const names = ["kids", "people", "cardKids", "laterBorn"];
-const clean = (s) => s.toLowerCase().replace(/[\s·?.,/]/g, "");
-const matching = (item, query) =>
-  query
-    .trim()
-    .split(/\s+/)
-    .every((word) =>
-      clean(
-        [item.cat, item.q, item.a, item.keywords, topics[item.topic][0]].join(
-          " ",
-        ),
-      ).includes(clean(word)),
-    );
-
 function Link({ id, children }) {
   return (
     <a href={sources[id][1]} target="_blank" rel="noreferrer">
@@ -331,7 +327,7 @@ function App() {
   }
   function faqDetail(i) {
     const k = i.topic,
-      calc = k === "loan" ? "house" : k;
+      calc = calculatorFor(k);
     return (
       <>
         <Tag cat={i.cat} />
@@ -377,7 +373,7 @@ function App() {
         key.match(/\d+$/)[0] + "번째",
       );
     const count = names.includes(key),
-      val = values[key] || 0;
+      val = values[key];
     return (
       <label key={key} className="money">
         {label}
@@ -387,8 +383,10 @@ function App() {
             inputMode="numeric"
             aria-label={label}
             autoComplete="off"
-            placeholder="0"
-            value={val ? fmt(val) : ""}
+            placeholder={
+              ["paid", "localPaid", "spouse"].includes(key) ? "필수 입력" : "0"
+            }
+            value={val === undefined ? "" : fmt(val)}
             onFocus={(e) => e.target.select()}
             onChange={(e) => {
               const raw = e.target.value.replace(/[,\s원]/g, "");
@@ -405,7 +403,7 @@ function App() {
                 .replace(/\D/g, "").length;
               const next = Number(raw),
                 el = e.target;
-              setValues({ ...values, [key]: next });
+              setValues({ ...values, [key]: raw ? next : undefined });
               const str = fmt(next);
               const at = pos
                 ? (Array.from(str.matchAll(/\d/g))[pos - 1]?.index ??
@@ -421,8 +419,78 @@ function App() {
       </label>
     );
   }
-  const sums = calculate(values),
-    refund = settle(values);
+  const { sums, refund, entries, waiting, signature, checkDuplicate } =
+    evaluate(values, answers);
+  function notices(key, standard = false) {
+    const items = entries.filter((e) => !key || topicKeys(key).includes(e.k));
+    if (!items.length) return null;
+    return (
+      <div className="audit">
+        {items.map(({ k, state }) => {
+          const excluded = failed(state);
+          const omitted =
+            standard &&
+            ["rent", "medical", "insurance", "school", "loan"].includes(k);
+          return (
+            <button
+              key={k}
+              onClick={() => go(4, k)}
+              className={excluded ? "excluded" : ""}
+            >
+              <span>{topics[k][0]}</span>
+              <b>
+                {excluded
+                  ? state + " · 제외"
+                  : omitted
+                    ? "표준공제 선택 · 제외"
+                    : state === "미확인"
+                      ? "요건 미확인 · 가정"
+                      : "요건 확인됨"}{" "}
+                <ChevronRight size={14} />
+              </b>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+  function rentOptions() {
+    const role = values.rentRole || "single";
+    return (
+      <div className="rentOptions">
+        <div className="filters">
+          {[
+            ["single", "단독 신청"],
+            ["head", "부부 신청 · 세대주"],
+            ["partner", "부부 신청 · 배우자"],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              aria-pressed={id === role}
+              onClick={() =>
+                setValues({
+                  ...values,
+                  rentRole: id,
+                  spouse: id === "single" ? undefined : values.spouse,
+                })
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {role !== "single" && (
+          <>
+            <p className="note">
+              본인과 상대방이 실제 낸 연간 월세를 각각 입력하세요. 합산 1,000만
+              원 중 세대주 월세를 먼저 배정합니다.
+            </p>
+            {input("spouse")}
+          </>
+        )}
+      </div>
+    );
+  }
   const moveCulture = values.salary > 70e6 && !!values.culture;
   const quick = calcKeys.slice(0, 3).includes(tab) ? tab : "rent";
   const quickLabels = { rent: "월세", medical: "의료비", card: "신용카드" };
@@ -431,17 +499,21 @@ function App() {
       name = calculators[key][0],
       type = deduction(key);
     const title = "예상 " + type + "액";
-    const missing = calculators[key][1].includes("salary") && !values.salary;
-    const invalid = key === "card" && moveCulture;
-    if (invalid)
+    const missing = pending(key, values);
+    if (missing)
       return (
         <div className="sum">
-          <p>
-            총급여 7,000만 원 초과입니다. 문화체육 사용액 {won(values.culture)}
-            을 결제수단별 일반 사용액에 포함한 후 문화체육 칸을 비워 주세요.
-          </p>
+          <div>
+            <span>{title}</span>
+            <strong>—</strong>
+          </div>
+          <p>{missing}</p>
+          {notices(key)}
         </div>
       );
+    const exclusions = entries
+      .filter((e) => topicKeys(key).includes(e.k) && failed(e.state))
+      .map((e) => topics[e.k][0]);
     const summary =
       name +
       " " +
@@ -450,21 +522,22 @@ function App() {
       won(amount) +
       "입니다. " +
       detail +
-      ". 공제 요건을 충족한 경우의 추정치로 실제 환급액과 다를 수 있습니다.";
+      ". " +
+      (exclusions.length ? exclusions.join(", ") + " 제외. " : "") +
+      "미확인 요건을 충족한다고 가정한 추정치로 실제 환급액과 다를 수 있습니다.";
     return (
       <div className={"sum " + (mini ? "mini" : "")}>
         <div>
           <span>{title}</span>
           <strong>{won(amount)}</strong>
         </div>
-        {!mini || values.salary ? (
-          <p>{missing ? "연간 총급여를 입력하세요." : detail}</p>
-        ) : null}
+        <p>{detail}</p>
+        {notices(key)}
         {!mini && (
           <Button
             variant="secondary"
             leadingIcon={Copy}
-            disabled={missing}
+
             onClick={() => copy(summary)}
           >
             결과 복사
@@ -490,7 +563,8 @@ function App() {
             onClick={() => {
               setValues({
                 ...values,
-                ...Object.fromEntries(selected[1].map((k) => [k, 0])),
+                ...Object.fromEntries(selected[1].map((k) => [k, undefined])),
+                ...(quick === "rent" ? { rentRole: "single" } : {}),
               });
               notify("공통 총급여와 현재 항목을 초기화했습니다.");
             }}
@@ -528,8 +602,16 @@ function App() {
             </div>
           </details>
         )}
-        {quick === "rent" && !!values.spouse && (
-          <small>배우자 월세 {won(values.spouse)} 반영 중</small>
+        {quick === "rent" && (
+          <details
+            key="rent"
+            open={values.rentRole === "head" || values.rentRole === "partner"}
+          >
+            <summary>
+              부부 월세 합산 <ChevronDown size={15} />
+            </summary>
+            {rentOptions()}
+          </details>
         )}
         {result(quick, true)}
         <button className="full" onClick={() => go(2, quick)}>
@@ -547,6 +629,7 @@ function App() {
             .filter(
               (id) =>
                 id !== "salary" &&
+                id !== "spouse" &&
                 (id !== "culture" || !(values.salary > 70e6) || moveCulture),
             )
             .flatMap((id) => [
@@ -557,6 +640,7 @@ function App() {
             ])
             .map(input)}
         </div>
+        {k === "rent" && rentOptions()}
         {k === "school" && (
           <div className="actions">
             {["school", "college"].map((id) => (
@@ -618,12 +702,22 @@ function App() {
           {calculators[tab][1].includes("salary") && input("salary")}
           {fields(tab)}
           <div className="actions">
-            <Button variant="secondary" onClick={() => go(4, tab)}>
-              공제 요건 확인
-            </Button>
-            <Button variant="secondary" onClick={() => go(5, tab)}>
-              제출 서류
-            </Button>
+            {topicKeys(tab).map((k) => (
+              <div
+                key={k}
+                className="reviewLinks"
+                role="group"
+                aria-label={topics[k][0]}
+              >
+                {topicKeys(tab).length > 1 && <b>{topics[k][0]}</b>}
+                <Button variant="secondary" onClick={() => go(4, k)}>
+                  공제 요건 확인
+                </Button>
+                <Button variant="secondary" onClick={() => go(5, k)}>
+                  제출 서류
+                </Button>
+              </div>
+            ))}
           </div>
         </section>
         <section className="panel pad sticky">
@@ -633,8 +727,9 @@ function App() {
           </h2>
           {result(tab)}
           <p className="note">
-            근로소득만 있는 거주자가 요건을 충족한 것으로 가정합니다. 금액은
-            예상 환급액 계산에 자동으로 이어집니다.
+            근로소득만 있는 거주자 기준입니다. 미충족 항목은 계산에서 제외하고
+            미확인 요건은 충족한다고 가정합니다. 입력 내용은 예상 환급액에
+            이어집니다.
           </p>
           <Button
             className="purple"
@@ -656,14 +751,10 @@ function App() {
         : r.delta < 0
           ? "예상 환급액"
           : "추가 납부·환급 없음";
-    const births =
-      Number(!!values.firstBorn) +
-      Number(!!values.secondBorn) +
-      (values.laterBorn || 0);
-    const mismatch =
-      Math.max(values.kids || 0, values.cardKids || 0, births) >
-      (values.people || 0);
-    const ready = values.salary && !mismatch && !moveCulture;
+    const ready = !waiting;
+    const excluded = entries
+      .filter((e) => failed(e.state))
+      .map((e) => topics[e.k][0]);
     return (
       <div className="two">
         <div className="panel form">
@@ -675,8 +766,9 @@ function App() {
             </div>
             <p className="note">
               비과세를 뺀 연간 총급여와 실제 원천징수한 세금을 입력하세요.
-              이직한 경우 전 직장 급여와 결정세액도 합산하세요. 빈칸은 0원으로
-              처리합니다.
+              이직한 경우 전 직장 급여와 결정세액도 합산하세요. 실제 납부한
+              세금이 없으면 0을 입력하세요. 공제 항목은 해당하는 것만
+              입력하세요.
             </p>
           </section>
           <section>
@@ -700,7 +792,8 @@ function App() {
               <summary>
                 {calculators[k][0]} {deduction(k)}
                 <span>
-                  {won(sums[k].amount)} <ChevronDown size={16} />
+                  {pending(k, values) ? "—" : won(sums[k].amount)}{" "}
+                  <ChevronDown size={16} />
                 </span>
               </summary>
               {fields(k)}
@@ -720,9 +813,23 @@ function App() {
             </div>
             <p className="note">
               다른 항목과 겹치지 않는 한도 적용 후 공제액만 입력하세요.
-              출산·입양 등 표준세액공제와 병행 가능한 금액은 기타 세액공제액에
-              넣으세요.
+              출산·입양은 자녀 항목에만 입력하세요. 기타 세액공제액에는
+              표준세액공제와 함께 받을 수 있는 나머지 공제만 넣으세요.
             </p>
+            {checkDuplicate && (
+              <Checkbox
+                isSelected={values.confirmOther === signature}
+                onChange={(yes) =>
+                  setValues({
+                    ...values,
+                    confirmOther: yes ? signature : undefined,
+                  })
+                }
+              >
+                기타 세액공제액에 출산·입양 공제가 포함되지 않았음을
+                확인했습니다.
+              </Checkbox>
+            )}
           </details>
         </div>
         <section className="panel pad sticky">
@@ -732,21 +839,15 @@ function App() {
           </h2>
           <div className="sum">
             <div>
-              <span>{title}</span>
+              <span>{ready ? title : "계산 대기"}</span>
               <strong>{ready ? won(Math.abs(r.delta)) : "—"}</strong>
             </div>
             <p>
-              {moveCulture
-                ? "신용카드 항목에서 문화체육 사용액을 결제수단별 일반 사용액으로 옮겨 주세요."
-                : mismatch
-                  ? "자녀 수를 확인하고 기본공제 가족 수에 포함하세요."
-                  : !values.salary
-                    ? "연간 총급여를 먼저 입력하세요."
-                    : r.standard
-                      ? "표준세액공제 13만 원 적용"
-                      : "개별 공제 적용"}
+              {waiting ||
+                (r.standard ? "표준세액공제 13만 원 적용" : "개별 공제 적용")}
             </p>
           </div>
+          {notices(null, ready && r.standard)}
           {ready ? (
             <>
               <dl>
@@ -773,7 +874,9 @@ function App() {
                   title +
                   "은 " +
                   won(Math.abs(r.delta)) +
-                  "입니다. 지방소득세를 포함한 입력 기준 추정치이며 회사 정산과 다를 수 있습니다.",
+                  "입니다. " +
+                  (excluded.length ? excluded.join(", ") + " 제외. " : "") +
+                  "확인하지 않은 공제 요건은 충족한다고 가정했습니다. 지방소득세 포함 추정치로 회사 정산과 다를 수 있습니다.",
                 "결과 복사",
               )}
             </>
@@ -793,17 +896,16 @@ function App() {
     const [name, doc, checks] = topics[topic],
       steps = checks?.split("|") || [];
     const status = steps.map((_, i) => answers[topic + i]);
-    const block =
-      (topic === "rent" && values.salary > 80000000) ||
-      (topic === "house" && values.salary > 70000000);
-    const done = block
-      ? "입력한 총급여가 이 항목의 상한을 넘습니다"
-      : status.includes("아니요")
-        ? "미충족 요건이 있습니다"
-        : status.every((s) => s === "예")
-          ? "기본 요건을 충족합니다"
-          : "추가 확인이 필요합니다";
-    const key = topic === "loan" ? "house" : topic;
+    const state = eligibility(topic, answers, values);
+    const done =
+      state === "급여 상한 초과"
+        ? "입력한 총급여가 이 항목의 상한을 넘습니다"
+        : failed(state)
+          ? "미충족 요건이 있습니다"
+          : state === "확인 완료"
+            ? "기본 요건을 충족합니다"
+            : "추가 확인이 필요합니다";
+    const key = calculatorFor(topic);
     const related = faq.filter((i) => i.topic === topic);
     return (
       <div className="two">
@@ -847,8 +949,9 @@ function App() {
               <div className="sum" role="status">
                 <h3>{done}</h3>
                 <p>
-                  일반적인 요건을 기준으로 한 1차 확인입니다. 예외 사항과 증빙은
-                  별도로 검토하세요.
+                  {failed(state)
+                    ? "이 항목의 입력액은 계산에서 제외합니다. 같은 항목에 여러 가족의 금액을 합산했다면 적격자만 다시 입력하고 요건을 다시 확인하세요."
+                    : "미확인 요건은 충족한다고 가정합니다. 예외 사항과 증빙은 별도로 검토하세요."}
                 </p>
               </div>
             </>

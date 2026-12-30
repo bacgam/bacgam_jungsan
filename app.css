@@ -944,6 +944,57 @@ dialog p {
 .birth .money {
   width: 100%;
 }
+.audit,
+.sum .audit {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.audit button,
+.reviewLinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: white;
+  color: #4a5065;
+  font-size: 13px;
+  font-weight: 590;
+  padding: 8px 10px;
+  text-align: left;
+}
+.audit b {
+  display: inline-flex;
+  align-items: center;
+  color: #6652bc;
+  font-weight: 630;
+}
+.audit .excluded b {
+  color: #b13136;
+}
+.audit button:hover {
+  border-color: var(--brand);
+}
+.reviewLinks {
+  flex: 1 1 100%;
+  justify-content: flex-end;
+  padding: 9px;
+}
+.reviewLinks b {
+  margin-right: auto;
+}
+.rentOptions {
+  margin: 14px 0;
+}
+.rentOptions .money {
+  margin-top: 10px;
+}
+.rentOptions .filters button {
+  padding-inline: 10px;
+}
 .toast svg {
   width: 17px;
 }

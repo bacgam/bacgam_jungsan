@@ -114,7 +114,11 @@ export function calculate(v) {
     loan = 0,
   } = v;
   const rentRate = !s || s > 80e6 ? 0 : s <= 55e6 ? 17 : 15;
-  const rentBase = min(rent, positive(10e6 - spouse));
+  // 세대주가 한도를 먼저 사용하고 합산 초과분은 배우자 월세에서 차감한다.
+  const otherFirst = v.rentRole === "partner";
+  const rentBase = min(rent, positive(10e6 - (otherFirst ? spouse : 0)));
+  const otherBase = min(spouse, positive(10e6 - (otherFirst ? 0 : rent)));
+  const joint = v.rentRole === "head" || otherFirst;
   const penRate = s ? (s <= 55e6 ? 15 : 12) : 0;
   const penBase = min(min(pension, 6e6) + irp, 9e6);
   const card = cards(v),
@@ -128,11 +132,18 @@ export function calculate(v) {
   return {
     rent: {
       amount: percent(rentBase, rentRate),
+      rentBase,
+      otherBase,
       detail: !s
         ? "총급여와 월세액을 입력하세요"
         : !rentRate
           ? "총급여 8,000만 원 초과로 대상 제외"
-          : "대상 월세 " + won(rentBase) + " × " + rentRate + "%",
+          : "대상 월세 " +
+            won(rentBase) +
+            " × " +
+            rentRate +
+            "%" +
+            (joint ? " · 상대방 대상 월세 " + won(otherBase) : ""),
     },
     medical: { ...med, detail: "총급여의 3% 기준액 " + won(med.threshold) },
     card: {
